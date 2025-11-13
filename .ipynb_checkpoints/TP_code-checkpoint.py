@@ -25,6 +25,7 @@ models = {
     "MLP": MLPClassifier(hidden_layer_sizes=(50,), max_iter=500, random_state=1),
 }
 
+best_model = models["MLP"]
 
 # ---------------------------------------------------------------------------
 # Évaluation d'un classifieur (matrice de confusion, métriques, ROC, score final)
@@ -171,3 +172,70 @@ def add_pca_components(X_train_scaled, X_test_scaled, n_components=3):
     X_test_new = np.hstack([X_test_scaled, X_test_pca])
 
     return X_train_new, X_test_new
+
+
+from sklearn.ensemble import RandomForestClassifier
+
+def feature_importance_rf(X_train, y_train, feature_names):
+    """
+    Calcule et affiche l'importance des variables avec une Random Forest.
+    Retourne les indices des variables triées par importance décroissante.
+    """
+
+    # On convertit les noms de colonnes en array numpy pour pouvoir indexer avec sorted_idx
+    feature_names = np.array(feature_names)
+
+    # Random Forest avec beaucoup d'arbres pour stabiliser les importances
+    clf = RandomForestClassifier(n_estimators=1000, random_state=1, n_jobs=1)
+    clf.fit(X_train, y_train)
+
+    importances = clf.feature_importances_
+    std = np.std([tree.feature_importances_ for tree in clf.estimators_], axis=0)
+
+    sorted_idx = np.argsort(importances)[::-1]
+
+    print("Variables triées par importance décroissante :")
+    print(feature_names[sorted_idx])
+
+    # Affichage en barres horizontales
+    padding = np.arange(len(importances)) + 0.5
+    plt.figure(figsize=(6, 8))
+    plt.barh(padding, importances[sorted_idx], xerr=std[sorted_idx], align="center")
+    plt.yticks(padding, feature_names[sorted_idx])
+    plt.xlabel("Importance relative")
+    plt.title("Importance des variables (Random Forest)")
+    plt.gca().invert_yaxis()  # pour avoir la plus importante en haut
+    plt.grid(axis="x", linestyle="--", alpha=0.5)
+    plt.show()
+
+    return sorted_idx, importances, std
+
+def feature_selection_curve(best_clf, X_train, X_test, y_train, y_test, sorted_idx):
+    """
+    Teste la performance du meilleur algorithme en utilisant
+    un nombre croissant de variables (selon l'ordre d'importance RF).
+
+    Affiche l'évolution de l'accuracy en fonction du nombre de variables.
+    Retourne le vecteur des scores.
+    """
+    n_features = X_train.shape[1]
+    scores = np.zeros(n_features)
+
+    for f in range(n_features):
+        selected_idx = sorted_idx[: f + 1]
+        X1_f = X_train[:, selected_idx]
+        X2_f = X_test[:, selected_idx]
+
+        best_clf.fit(X1_f, y_train)
+        y_pred = best_clf.predict(X2_f)
+        scores[f] = np.round(accuracy_score(y_test, y_pred), 3)
+
+    plt.figure()
+    plt.plot(np.arange(1, n_features + 1), scores, marker="o")
+    plt.xlabel("Nombre de variables utilisées")
+    plt.ylabel("Accuracy")
+    plt.title("Évolution de l'accuracy en fonction du nombre de variables")
+    plt.grid(True)
+    plt.show()
+
+    return scores
