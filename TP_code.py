@@ -176,6 +176,9 @@ def add_pca_components(X_train_scaled, X_test_scaled, n_components=3):
     return X_train_new, X_test_new
 
 
+# ---------------------------------------------------------------------------
+# Q5 : 
+# ---------------------------------------------------------------------------
 from sklearn.ensemble import RandomForestClassifier
 
 def feature_importance_rf(X_train, y_train, feature_names):
@@ -243,7 +246,7 @@ def feature_selection_curve(best_clf, X_train, X_test, y_train, y_test, sorted_i
     return scores
 
 # ---------------------------------------------------------------------------
-# Q6 : 
+# Q6 : Paramétrage des classifieurs
 # ---------------------------------------------------------------------------
 def score_acc_prec(y_true, y_pred, positive=POSITIVE_CLASS):
     """
@@ -253,6 +256,7 @@ def score_acc_prec(y_true, y_pred, positive=POSITIVE_CLASS):
     acc = accuracy_score(y_true, y_pred)
     prec = precision_score(y_true, y_pred, pos_label=positive, zero_division=0)
     return 0.5 * (acc + prec)
+
 from sklearn.model_selection import GridSearchCV
 
 def tune_mlp_with_gridsearch(X_train, y_train, positive=POSITIVE_CLASS):
@@ -294,3 +298,194 @@ def tune_mlp_with_gridsearch(X_train, y_train, positive=POSITIVE_CLASS):
 
     # On renvoie directement le meilleur modèle entraîné
     return grid.best_estimator_
+
+
+# ---------------------------------------------------------------------------
+# Q7 : Création d'une pipeline
+# ---------------------------------------------------------------------------
+from sklearn.pipeline import Pipeline
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.preprocessing import StandardScaler
+from sklearn.decomposition import PCA
+import pickle
+
+class ScalePCAConcat(BaseEstimator, TransformerMixin):
+    """
+    Étape de prétraitement :
+    - StandardScaler sur X
+    - PCA sur X normalisé
+    - retourne [X_scaled | X_pca]
+    => correspond à ce que fait add_pca_components
+    """
+    def __init__(self, n_components=3):
+        self.n_components = n_components
+        self.scaler = None
+        self.pca = None
+
+    def fit(self, X, y=None):
+        self.scaler = StandardScaler().fit(X)
+        X_scaled = self.scaler.transform(X)
+        self.pca = PCA(n_components=self.n_components).fit(X_scaled)
+        return self
+
+    def transform(self, X):
+        X_scaled = self.scaler.transform(X)
+        X_pca = self.pca.transform(X_scaled)
+        return np.hstack([X_scaled, X_pca])
+
+
+class ColumnSelector(BaseEstimator, TransformerMixin):
+    """
+    Sélectionne un sous-ensemble de colonnes de X
+    (ici les n_features_opt meilleures variables selon sorted_idx).
+    """
+    def __init__(self, indices):
+        self.indices = np.array(indices)
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return X[:, self.indices]
+
+
+def create_credit_pipeline(sorted_idx,
+                           n_features_opt=10,
+                           hidden_layer_sizes=(100,),
+                           alpha=0.001,
+                           learning_rate_init=0.001):
+    """
+    Crée le pipeline d'apprentissage pour le crédit scoring :
+
+    - Normalisation + ACP + concaténation (3 premières composantes)
+    - Sélection des n_features_opt meilleures variables
+    - MLP avec les meilleurs hyperparamètres trouvés à la Q6
+
+    sorted_idx : indices des variables triées par importance (RandomForest, Q5)
+    n_features_opt : nombre optimal de variables (10)
+    hidden_layer_sizes, alpha, learning_rate_init :
+        hyperparamètres optimisés du MLP (Q6)
+    """
+
+    # On garde les n_features_opt premières variables
+    selected = sorted_idx[:n_features_opt]
+
+    clf = MLPClassifier(
+        hidden_layer_sizes=hidden_layer_sizes,
+        alpha=alpha,
+        learning_rate_init=learning_rate_init,
+        max_iter=500,
+        random_state=1,
+    )
+
+    pipe = Pipeline(steps=[
+        ("scale_pca", ScalePCAConcat(n_components=3)),
+        ("select_vars", ColumnSelector(indices=selected)),
+        ("clf", clf),
+    ])
+
+    return pipe
+
+
+def train_and_save_pipeline(X_train,
+                            y_train,
+                            sorted_idx,
+                            n_features_opt=10,
+                            hidden_layer_sizes=(100,),
+                            alpha=0.001,
+                            learning_rate_init=0.001,
+                            pickle_path="credit_scoring_pipeline.pkl"):
+    """
+    crée le pipeline, l'entraîne sur X_train / y_train
+    puis le sauvegarde dans un fichier pickle.
+
+    - X_train, y_train : données BRUTES d'entraînement
+    - sorted_idx : indices des variables triées par importance (RandomForest Q5)
+    - n_features_opt : nombre optimal de variables (10)
+    - hyperparamètres MLP : issus de la Q6
+    - pickle_path : chemin du fichier .pkl à créer
+
+    Retourne le pipeline entraîné.
+    """
+    pipe = create_credit_pipeline(
+        sorted_idx=sorted_idx,
+        n_features_opt=n_features_opt,
+        hidden_layer_sizes=hidden_layer_sizes,
+        alpha=alpha,
+        learning_rate_init=learning_rate_init,
+    )
+
+    pipe.fit(X_train, y_train)
+
+    with open(pickle_path, "wb") as f:
+        pickle.dump(pipe, f)
+
+    print(f"Pipeline entraîné et sauvegardé dans : {pickle_path}")
+    return pipe
+
+
+# ---------------------------------------------------------------------------
+# Q8 : Orchestration
+# ---------------------------------------------------------------------------
+from sklearn.model_selection import train_test_split
+
+def pipeline_generation_train_test_split(df, pickle_path="pipeline.pkl"):
+    """
+    Fonction d'orchestration simple :
+    - Sépare les données
+    - Applique la meilleure stratégie (normalisation + ACP)
+    - Sélectionne les meilleures variables
+    - Tune le MLP
+    - Crée et sauvegarde le pipeline complet
+    """
+
+    # 1) Préparation des données
+    X = df.drop("Status", axis=1).values
+    y = df["Status"].values
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.5, random_state=1, stratify=y
+    )
+
+    # Normalisation + ACP
+    X_train_scaled, X_test_scaled = prepare_data_with_scaling(X_train, X_test)
+    X_train_new, X_test_new = add_pca_components(X_train_scaled, X_test_scaled)
+
+    # 2) Meilleur modèle sur ces données (Q1–Q4)
+    best_clf = run_classifiers_train_test(
+        models, X_train_new, X_test_new, y_train, y_test
+    )
+
+    # 3) Sélection variables (Q5)
+    feature_names = list(df.drop("Status", axis=1).columns) + ["PC1", "PC2", "PC3"]
+    sorted_idx, _, _ = feature_importance_rf(X_train_new, y_train, feature_names)
+
+    scores = feature_selection_curve(
+        best_clf, X_train_new, X_test_new, y_train, y_test, sorted_idx
+    )
+    n_features_opt = int(np.argmax(scores)) + 1
+
+    # 4) Tuning MLP (Q6)
+    X_train_sel = X_train_new[:, sorted_idx[:n_features_opt]]
+    best_mlp = tune_mlp_with_gridsearch(X_train_sel, y_train)
+
+    # Récup hyperparamètres
+    hidden = best_mlp.hidden_layer_sizes
+    alpha = best_mlp.alpha
+    lr = getattr(best_mlp, "learning_rate_init", 0.001)
+
+    # 5) Pipeline final (Q7)
+    pipe = train_and_save_pipeline(
+        X_train=X_train,        # données brutes (le pipeline refera tout)
+        y_train=y_train,
+        sorted_idx=sorted_idx,
+        n_features_opt=n_features_opt,
+        hidden_layer_sizes=hidden,
+        alpha=alpha,
+        learning_rate_init=lr,
+        pickle_path=pickle_path
+    )
+
+    print("\n=== Pipeline généré et sauvegardé ===")
+    return pipe
+
