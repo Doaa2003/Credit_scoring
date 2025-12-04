@@ -7,8 +7,10 @@ from sklearn.metrics import (
     recall_score,
     accuracy_score,
     roc_curve,
-    auc
-)
+    auc,
+    make_scorer
+) 
+
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.neural_network import MLPClassifier
@@ -239,3 +241,56 @@ def feature_selection_curve(best_clf, X_train, X_test, y_train, y_test, sorted_i
     plt.show()
 
     return scores
+
+# ---------------------------------------------------------------------------
+# Q6 : 
+# ---------------------------------------------------------------------------
+def score_acc_prec(y_true, y_pred, positive=POSITIVE_CLASS):
+    """
+    Score = (accuracy + précision) / 2
+    Utilisé comme métrique de GridSearchCV.
+    """
+    acc = accuracy_score(y_true, y_pred)
+    prec = precision_score(y_true, y_pred, pos_label=positive, zero_division=0)
+    return 0.5 * (acc + prec)
+from sklearn.model_selection import GridSearchCV
+
+def tune_mlp_with_gridsearch(X_train, y_train, positive=POSITIVE_CLASS):
+    """
+    Tune les hyperparamètres du MLP avec GridSearchCV
+    en optimisant (accuracy + précision) / 2.
+
+    X_train : données d'entraînement
+    y_train : labels d'entraînement
+    positive : classe positive pour la précision
+    """
+
+#    mlp = MLPClassifier(max_iter=500, random_state=1)
+
+    # Grille d'hyperparamètres
+    param_grid = {
+        "hidden_layer_sizes": [(50,), (100,), (50, 50)],
+        "alpha": [0.0001, 0.001, 0.01],          # régularisation L2
+    }
+
+    # Scoring
+    scorer = make_scorer(
+        lambda y_true, y_pred: score_acc_prec(y_true, y_pred, positive=positive),
+        greater_is_better=True
+    )
+
+    grid = GridSearchCV(
+        estimator=best_model,
+        param_grid=param_grid,
+        scoring=scorer,
+        cv=5,
+    )
+
+    grid.fit(X_train, y_train)
+
+    print("Meilleurs hyperparamètres trouvés :")
+    print(grid.best_params_)
+    print(f"Meilleur score (moyenne CV) (acc+prec)/2 : {grid.best_score_:.4f}")
+
+    # On renvoie directement le meilleur modèle entraîné
+    return grid.best_estimator_
