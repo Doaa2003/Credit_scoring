@@ -15,19 +15,19 @@ from sklearn.tree import DecisionTreeClassifier
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.neural_network import MLPClassifier
 
-# Classe positive (1 = défaut de paiement dans le contexte crédit scoring)
+# Classe positive (1 = client fiable)
 POSITIVE_CLASS = 1
 
 # ---------------------------------------------------------------------------
 # Dictionnaire des modèles utilisés
 # ---------------------------------------------------------------------------
 models = {
-    "DecisionTree": DecisionTreeClassifier(random_state=1),
+    "CART": DecisionTreeClassifier(random_state=1),
     "KNN": KNeighborsClassifier(n_neighbors=5),
     "MLP": MLPClassifier(hidden_layer_sizes=(40, 20), max_iter=500, random_state=1),
 }
 
-best_model = models["KNN"]
+best_model = models["MLP"]
 
 # ---------------------------------------------------------------------------
 # Évaluation d'un classifieur (matrice de confusion, métriques, ROC, score final)
@@ -40,7 +40,7 @@ def evaluate_classifier(name, clf, X_train, X_test, y_train, y_test, positive=1)
     - courbe ROC + AUC
 
     Renvoie un score final = (accuracy + critère métier) / 2.
-    Ici, le critère métier choisi est le rappel de la classe positive.
+    Ici, le critère métier choisi est la précision de la classe positive.
     """
     # Apprentissage sur le jeu d'entraînement
     clf.fit(X_train, y_train)
@@ -57,7 +57,7 @@ def evaluate_classifier(name, clf, X_train, X_test, y_train, y_test, positive=1)
     rec = recall_score(y_test, y_pred, pos_label=positive, zero_division=0)
 
     # Critère métier choisi : ici, rappel 
-    meilleur_critere = rec   # mettre prec 
+    meilleur_critere = prec   # mettre prec / rec
     score_final = (acc + meilleur_critere) / 2
 
     print(f"\n=== {name} ===")
@@ -281,47 +281,33 @@ def tune_knn_with_gridsearch(X_train, y_train):
 
     return grid.best_estimator_
 
+def tune_mlp_with_gridsearch(X_train, y_train):
+    """
+    Tune les hyperparamètres du MLP avec GridSearchCV
+    en optimisant (accuracy + précision) / 2.
+    """
+    param_grid = {
+                "hidden_layer_sizes": [(20, 10), (30, 15), (40, 20), (50, 25), (60, 30)],   
+            }
 
-# def tune_mlp_with_gridsearch(X_train, y_train, positive=POSITIVE_CLASS):
-#     """
-#     Tune les hyperparamètres du MLP avec GridSearchCV
-#     en optimisant (accuracy + précision) / 2.
-# 
-#     X_train : données d'entraînement
-#     y_train : labels d'entraînement
-#     positive : classe positive pour la précision
-#     """
-# 
-# #    mlp = MLPClassifier(max_iter=500, random_state=1)
-# 
-#     # Grille d'hyperparamètres
-#     param_grid = {
-#         "hidden_layer_sizes": [(50,), (100,), (50, 50)],
-#         "alpha": [0.0001, 0.001, 0.01],          # régularisation L2
-#     }
-# 
-#     # Scoring
-#     scorer = make_scorer(
-#         lambda y_true, y_pred: score_acc_prec(y_true, y_pred, positive=positive),
-#         greater_is_better=True
-#     )
-# 
-#     grid = GridSearchCV(
-#         estimator=best_model,
-#         param_grid=param_grid,
-#         scoring=scorer,
-#         cv=5,
-#     )
-# 
-#     grid.fit(X_train, y_train)
-# 
-#     print("Meilleurs hyperparamètres trouvés :")
-#     print(grid.best_params_)
-#     print(f"Meilleur score (moyenne CV) (acc+prec)/2 : {grid.best_score_:.4f}")
-# 
-#     # On renvoie directement le meilleur modèle entraîné
-#     return grid.best_estimator_
+    scorer = make_scorer(score_acc_prec, greater_is_better=True)
 
+    mlp = MLPClassifier(max_iter=500, random_state=1)
+
+    grid = GridSearchCV(
+        estimator=mlp,
+        param_grid=param_grid,
+        scoring=scorer,
+        cv=5,
+    )
+
+    grid.fit(X_train, y_train)
+
+    print("Meilleurs hyperparamètres trouvés :")
+    print(grid.best_params_)
+    print(f"Meilleur score (moyenne CV) (acc+prec)/2 : {grid.best_score_:.4f}")
+
+    return grid.best_estimator_
 # ---------------------------------------------------------------------------
 # Q7 : Création d'une pipeline
 # ---------------------------------------------------------------------------
@@ -369,171 +355,20 @@ class ColumnSelector(BaseEstimator, TransformerMixin):
     def transform(self, X):
         return X[:, self.indices]
 
-
-# def create_credit_pipeline(sorted_idx,
-#                            n_features_opt=10,
-#                            hidden_layer_sizes=(100,),
-#                            alpha=0.001,
-#                            learning_rate_init=0.001):
-#     """
-#     Crée le pipeline d'apprentissage pour le crédit scoring :
-
-#     - Normalisation + ACP + concaténation (3 premières composantes)
-#     - Sélection des n_features_opt meilleures variables
-#     - MLP avec les meilleurs hyperparamètres trouvés à la Q6
-
-#     sorted_idx : indices des variables triées par importance (RandomForest, Q5)
-#     n_features_opt : nombre optimal de variables (10)
-#     hidden_layer_sizes, alpha, learning_rate_init :
-#         hyperparamètres optimisés du MLP (Q6)
-#     """
-
-#     # On garde les n_features_opt premières variables
-#     selected = sorted_idx[:n_features_opt]
-
-#     clf = MLPClassifier(
-#         hidden_layer_sizes=hidden_layer_sizes,
-#         alpha=alpha,
-#         learning_rate_init=learning_rate_init,
-#         max_iter=500,
-#         random_state=1,
-#     )
-
-#     pipe = Pipeline(steps=[
-#         ("scale_pca", ScalePCAConcat(n_components=3)),
-#         ("select_vars", ColumnSelector(indices=selected)),
-#         ("clf", clf),
-#     ])
-
-#     return pipe
-
-
-# def create_credit_pipeline_knn(sorted_idx,
-#                                n_features_opt=10,
-#                                n_neighbors=5,
-#                                weights="uniform",
-#                                metric="euclidean"):
-#     """
-#     Crée le pipeline d'apprentissage pour le crédit scoring avec KNN :
-
-#     - Normalisation (StandardScaler)
-#     - Sélection des n_features_opt meilleures variables
-#     - KNN avec les meilleurs hyperparamètres trouvés à la Q6
-
-#     sorted_idx : indices des variables triées par importance (RandomForest, Q5)
-#     n_features_opt : nombre optimal de variables
-#     n_neighbors, weights, metric : hyperparamètres optimisés du KNN (Q6)
-    
-#     Note: Pas d'ACP car KNN fonctionne mieux avec données normalisées seulement
-#     """
-
-#     # On garde les n_features_opt premières variables
-#     selected = sorted_idx[:n_features_opt]
-
-#     clf = KNeighborsClassifier(
-#         n_neighbors=n_neighbors,
-#         weights=weights,
-#         metric=metric,
-#     )
-
-#     pipe = Pipeline(steps=[
-#         ("scaler", StandardScaler()),
-#         ("select_vars", ColumnSelector(indices=selected)),
-#         ("clf", clf),
-#     ])
-
-#     return pipe
-
-
-# def train_and_save_pipeline(X_train,
-#                             y_train,
-#                             sorted_idx,
-#                             n_features_opt=10,
-#                             hidden_layer_sizes=(100,),
-#                             alpha=0.001,
-#                             learning_rate_init=0.001,
-#                             pickle_path="credit_scoring_pipeline.pkl"):
-#     """
-#     crée le pipeline, l'entraîne sur X_train / y_train
-#     puis le sauvegarde dans un fichier pickle.
-
-#     - X_train, y_train : données BRUTES d'entraînement
-#     - sorted_idx : indices des variables triées par importance (RandomForest Q5)
-#     - n_features_opt : nombre optimal de variables (10)
-#     - hyperparamètres MLP : issus de la Q6
-#     - pickle_path : chemin du fichier .pkl à créer
-
-#     Retourne le pipeline entraîné.
-#     """
-#     pipe = create_credit_pipeline(
-#         sorted_idx=sorted_idx,
-#         n_features_opt=n_features_opt,
-#         hidden_layer_sizes=hidden_layer_sizes,
-#         alpha=alpha,
-#         learning_rate_init=learning_rate_init,
-#     )
-
-#     pipe.fit(X_train, y_train)
-
-#     with open(pickle_path, "wb") as f:
-#         pickle.dump(pipe, f)
-
-#     print(f"Pipeline entraîné et sauvegardé dans : {pickle_path}")
-#     return pipe
-
-
-# def train_and_save_pipeline_knn(X_train,
-#                                 y_train,
-#                                 sorted_idx,
-#                                 n_features_opt=10,
-#                                 n_neighbors=5,
-#                                 weights="uniform",
-#                                 metric="euclidean",
-#                                 pickle_path="credit_scoring_pipeline.pkl"):
-#     """
-#     Crée le pipeline KNN, l'entraîne sur X_train / y_train
-#     puis le sauvegarde dans un fichier pickle.
-
-#     - X_train, y_train : données BRUTES d'entraînement
-#     - sorted_idx : indices des variables triées par importance (RandomForest Q5)
-#     - n_features_opt : nombre optimal de variables
-#     - n_neighbors, weights, metric : hyperparamètres optimisés du KNN (Q6)
-#     - pickle_path : chemin du fichier .pkl à créer
-
-#     Retourne le pipeline entraîné.
-#     """
-#     pipe = create_credit_pipeline_knn(
-#         sorted_idx=sorted_idx,
-#         n_features_opt=n_features_opt,
-#         n_neighbors=n_neighbors,
-#         weights=weights,
-#         metric=metric,
-#     )
-
-#     pipe.fit(X_train, y_train)
-
-#     with open(pickle_path, "wb") as f:
-#         pickle.dump(pipe, f)
-
-#     print(f"Pipeline KNN entraîné et sauvegardé dans : {pickle_path}")
-#     return pipe
-
-def train_and_save_pipeline_knn(X_train,
+def train_and_save_pipeline_mlp(X_train,
                                 y_train,
                                 sorted_idx,
-                                n_features_opt=8,
-                                n_neighbors=10,
-                                weights="uniform",
-                                metric="manhattan",
+                                n_features_opt=9,
+                                hidden_layer_sizes=(20, 10),
                                 pickle_path="credit_scoring_pipeline.pkl"):
     """
-    Crée le pipeline KNN, l'entraîne sur X_train / y_train
+    Crée le pipeline MLP, l'entraîne sur X_train / y_train
     puis le sauvegarde dans un fichier pickle.
 
     - X_train, y_train : données BRUTES d'entraînement
     - sorted_idx : indices des variables triées par importance (RandomForest Q5)
     - n_features_opt : nombre optimal de variables
-    - n_neighbors, weights, metric : hyperparamètres optimisés du KNN (Q6)
+    - hidden_layer_sizes : architecture optimisée du MLP (Q6)
     - pickle_path : chemin du fichier .pkl à créer
 
     Retourne le pipeline entraîné.
@@ -541,10 +376,10 @@ def train_and_save_pipeline_knn(X_train,
     # On garde les n_features_opt premières variables
     selected = sorted_idx[:n_features_opt]
 
-    clf = KNeighborsClassifier(
-        n_neighbors=n_neighbors,
-        weights=weights,
-        metric=metric,
+    clf = MLPClassifier(
+        hidden_layer_sizes=hidden_layer_sizes,
+        max_iter=500,
+        random_state=1,
     )
 
     pipe = Pipeline(steps=[
@@ -558,7 +393,7 @@ def train_and_save_pipeline_knn(X_train,
     with open(pickle_path, "wb") as f:
         pickle.dump(pipe, f)
 
-    print(f"Pipeline KNN entraîné et sauvegardé dans : {pickle_path}")
+    print(f"Pipeline MLP entraîné et sauvegardé dans : {pickle_path}")
     return pipe
 # ---------------------------------------------------------------------------
 # Q8 : Orchestration
@@ -607,23 +442,87 @@ def pipeline_generation_train_test_split(df, pickle_path="pipeline.pkl"):
     n_features_opt = int(np.argmax(scores)) + 1
     print(f"Nombre optimal de variables : {n_features_opt}")
 
-    # Q6 : Tuning KNN
-    print("\n=== Q6 : Tuning KNN ===")
+    # Q6 : Tuning MLP
+    print("\n=== Q6 : Tuning MLP ===")
     X_train_sel = X_train_fs[:, sorted_idx[:n_features_opt]]
-    best_knn = tune_knn_with_gridsearch(X_train_sel, y_train)
+    best_mlp = tune_mlp_with_gridsearch(X_train_sel, y_train)
 
     # Q7 : Pipeline final
     print("\n=== Q7 : Création du pipeline ===")
-    pipe = train_and_save_pipeline_knn(
+    pipe = train_and_save_pipeline_mlp(
         X_train=X_train,
         y_train=y_train,
         sorted_idx=sorted_idx,
         n_features_opt=n_features_opt,
-        n_neighbors=best_knn.n_neighbors,
-        weights=best_knn.weights,
-        metric=best_knn.metric,
+        hidden_layer_sizes=best_mlp.hidden_layer_sizes,
         pickle_path=pickle_path
     )
 
-    print("\n=== Pipeline généré et sauvegardé ===")
+    print("\n=== Pipeline MLP généré et sauvegardé ===")
     return pipe
+
+# ---------------------------------------------------------------------------
+# Q9 : API avec FastAPI
+# ---------------------------------------------------------------------------
+from fastapi import FastAPI
+from pydantic import BaseModel
+import pickle
+import numpy as np
+
+# Charger le pipeline
+with open("pipeline.pkl", "rb") as f:
+    pipe = pickle.load(f)
+
+# Créer l'application FastAPI
+app = FastAPI(title="API Credit Scoring")
+
+# Définir le format des données en entrée (les 13 features)
+class Client(BaseModel):
+    Seniority: float
+    Home: float
+    Time: float
+    Age: float
+    Marital: float
+    Records: float
+    Job: float
+    Expenses: float
+    Income: float
+    Assets: float
+    Debt: float
+    Amount: float
+    Price: float
+
+@app.get("/")
+def root():
+    return {"message": "API Credit Scoring - utilisez /predict/ pour faire une prédiction"}
+
+@app.post("/predict/")
+def predict(client: Client):
+    # Convertir en array numpy (ordre des colonnes du dataset original)
+    X = np.array([[
+        client.Seniority,
+        client.Home,
+        client.Time,
+        client.Age,
+        client.Marital,
+        client.Records,
+        client.Job,
+        client.Expenses,
+        client.Income,
+        client.Assets,
+        client.Debt,
+        client.Amount,
+        client.Price
+    ]])
+    
+    # Prédiction
+    prediction = pipe.predict(X)[0]
+    
+    # Probabilités (KNN supporte predict_proba)
+    probas = pipe.predict_proba(X)[0]
+    
+    return {
+        "prediction": int(prediction),
+        "probabilite_classe_0": round(float(probas[0]), 4),
+        "probabilite_classe_1": round(float(probas[1]), 4)
+    }
