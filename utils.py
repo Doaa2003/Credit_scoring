@@ -14,6 +14,7 @@ from sklearn.metrics import (
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.neural_network import MLPClassifier
+from sklearn.decomposition import PCA
 
 # Classe positive (1 = client fiable)
 POSITIVE_CLASS = 1
@@ -315,30 +316,28 @@ from sklearn.pipeline import Pipeline
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.preprocessing import StandardScaler
 import pickle
+class ScalePCAConcat(BaseEstimator, TransformerMixin):
+    """
+    Étape de prétraitement :
+    - StandardScaler sur X
+    - PCA sur X normalisé
+    - retourne [X_scaled | X_pca]
+    """
+    def __init__(self, n_components=3):
+        self.n_components = n_components
+        self.scaler = None
+        self.pca = None
 
-# class ScalePCAConcat(BaseEstimator, TransformerMixin):
-#     """
-#     Étape de prétraitement :
-#     - StandardScaler sur X
-#     - PCA sur X normalisé
-#     - retourne [X_scaled | X_pca]
-#     => correspond à ce que fait add_pca_components
-#     """
-#     def __init__(self, n_components=3):
-#         self.n_components = n_components
-#         self.scaler = None
-#         self.pca = None
+    def fit(self, X, y=None):
+        self.scaler = StandardScaler().fit(X)
+        X_scaled = self.scaler.transform(X)
+        self.pca = PCA(n_components=self.n_components).fit(X_scaled)
+        return self
 
-#     def fit(self, X, y=None):
-#         self.scaler = StandardScaler().fit(X)
-#         X_scaled = self.scaler.transform(X)
-#         self.pca = PCA(n_components=self.n_components).fit(X_scaled)
-#         return self
-
-#     def transform(self, X):
-#         X_scaled = self.scaler.transform(X)
-#         X_pca = self.pca.transform(X_scaled)
-#         return np.hstack([X_scaled, X_pca])
+    def transform(self, X):
+        X_scaled = self.scaler.transform(X)
+        X_pca = self.pca.transform(X_scaled)
+        return np.hstack([X_scaled, X_pca])
 
 
 class ColumnSelector(BaseEstimator, TransformerMixin):
@@ -462,6 +461,344 @@ def pipeline_generation_train_test_split(df, pickle_path="pipeline.pkl"):
     return pipe
 
 # ---------------------------------------------------------------------------
+# Q10 : Comparaison d'algorithmes avec validation croisée
+# ---------------------------------------------------------------------------
+from sklearn.ensemble import (
+    RandomForestClassifier,
+    BaggingClassifier,
+    AdaBoostClassifier,
+    GradientBoostingClassifier
+)
+from sklearn.model_selection import KFold, cross_val_score
+from sklearn.base import clone
+import time
+
+def get_classifiers_q10():
+    """
+    Retourne un nouveau dictionnaire de classifieurs pour Q10.
+    Créer de nouvelles instances à chaque appel évite les effets de bord.
+    """
+    classifiers = {
+        'CART': DecisionTreeClassifier(random_state=1),
+        'ID3': DecisionTreeClassifier(criterion='entropy', random_state=1),
+        'DecisionStump': DecisionTreeClassifier(max_depth=1, random_state=1),
+        'MLP': MLPClassifier(hidden_layer_sizes=(40, 20), max_iter=500, random_state=1),
+        'KNN': KNeighborsClassifier(n_neighbors=5),
+        'RandomForest': RandomForestClassifier(n_estimators=200, random_state=1),
+        'Bagging': BaggingClassifier(n_estimators=200, random_state=1),
+        'AdaBoost': AdaBoostClassifier(n_estimators=200, random_state=1, algorithm='SAMME'),
+        'XGBoost': GradientBoostingClassifier(n_estimators=200, random_state=1),
+    }
+    return classifiers
+
+def run_classifiers_cv(clfs, X, y, cv_splits=10, positive=POSITIVE_CLASS):
+    """
+    Compare plusieurs classifieurs avec validation croisée (10-fold par défaut).
+    
+    Pour chaque classifieur, calcule et affiche :
+    - Accuracy (moyenne ± écart-type)
+    - AUC (moyenne ± écart-type)
+    - Score (accuracy + précision)/2 (moyenne ± écart-type)
+    - Temps d'exécution
+    
+    Paramètres :
+    - clfs : dictionnaire {nom: classifieur}
+    - X, y : données et cibles
+    - cv_splits : nombre de folds (défaut=10)
+    - positive : classe positive pour le calcul de la précision
+    
+    Retourne : (best_clf_name, best_clf, best_score)
+    """
+    kf = KFold(n_splits=cv_splits, shuffle=True, random_state=0)
+    
+    # Scorer personnalisé pour (accuracy + précision)/2
+    scorer_custom = make_scorer(score_acc_prec, positive=positive)
+    
+    results = {}
+    
+    # Créer une liste des items AVANT la boucle pour éviter les problèmes d'itération
+    classifiers_list = list(clfs.items())
+    
+    print(f"\n{'='*80}")
+    print(f"Comparaison de {len(classifiers_list)} classifieurs avec {cv_splits}-fold cross-validation")
+    print(f"{'='*80}\n")
+    
+    for name, clf in classifiers_list:
+        print(f"--- {name} ---")
+        
+        # Cloner le classifieur pour éviter les effets de bord
+        clf_copy = clone(clf)
+        
+        start_time = time.time()
+        
+        # Accuracy
+        cv_acc = cross_val_score(clf_copy, X, y, cv=kf, scoring='accuracy')
+        
+        # AUC
+        cv_auc = cross_val_score(clf_copy, X, y, cv=kf, scoring='roc_auc')
+        
+        # Score personnalisé (accuracy + précision)/2
+        cv_custom = cross_val_score(clf_copy, X, y, cv=kf, scoring=scorer_custom)
+        
+        elapsed_time = time.time() - start_time
+        
+        # Stockage des résultats
+        results[name] = {
+            'accuracy': (np.mean(cv_acc), np.std(cv_acc)),
+            'auc': (np.mean(cv_auc), np.std(cv_auc)),
+            'custom_score': (np.mean(cv_custom), np.std(cv_custom)),
+            'time': elapsed_time
+        }
+        
+        # Affichage
+        print(f"  Accuracy:           {np.mean(cv_acc):.4f} ± {np.std(cv_acc):.4f}")
+        print(f"  AUC:                {np.mean(cv_auc):.4f} ± {np.std(cv_auc):.4f}")
+        print(f"  (Acc+Prec)/2:       {np.mean(cv_custom):.4f} ± {np.std(cv_custom):.4f}")
+        print(f"  Temps d'exécution:  {elapsed_time:.2f}s\n")
+    
+    # Identifier le meilleur selon le score personnalisé
+    best_name = max(results, key=lambda k: results[k]['custom_score'][0])
+    best_score = results[best_name]['custom_score'][0]
+    
+    # Créer une nouvelle instance du meilleur classifieur et l'entraîner
+    best_clf = clone(clfs[best_name])
+    best_clf.fit(X, y)
+    
+    print(f"{'='*80}")
+    print(f" Meilleur classifieur : {best_name}")
+    print(f"   Score (Acc+Prec)/2 : {best_score:.4f}")
+    print(f"{'='*80}\n")
+    
+    return best_name, best_clf, results
+
+def tune_best_classifier_cv(clf_name, X_train, y_train):
+    """
+    Optimise les hyperparamètres du meilleur classifieur identifié en Q10.
+    Adapte les grilles de recherche selon le type de classifieur.
+    
+    Retourne le meilleur estimateur.
+    """
+    scorer = make_scorer(score_acc_prec, greater_is_better=True)
+    
+    # Grilles de paramètres selon le classifieur
+    param_grids = {
+        'CART': {
+            'max_depth': [3, 5, 10, 15, None],
+            'min_samples_split': [2, 5, 10],
+            'min_samples_leaf': [1, 2, 4]
+        },
+        'ID3': {
+            'max_depth': [3, 5, 10, 15, None],
+            'min_samples_split': [2, 5, 10],
+            'min_samples_leaf': [1, 2, 4]
+        },
+        'MLP': {
+            'hidden_layer_sizes': [(20, 10), (30, 15), (40, 20), (50, 25), (60, 30)]
+        },
+        'KNN': {
+            'n_neighbors': [3, 5, 7, 10, 15],
+            'weights': ['uniform', 'distance']
+        },
+        'RandomForest': {
+            'n_estimators': [100, 200, 300],
+            'max_depth': [10, 20, None],
+            'min_samples_split': [2, 5]
+        },
+        'Bagging': {
+            'n_estimators': [100, 200, 300],
+            'max_samples': [0.5, 0.7, 1.0]
+        },
+        'AdaBoost': {
+            'n_estimators': [50, 100, 200],
+            'learning_rate': [0.5, 1.0, 1.5]
+        },
+        'XGBoost': {
+            'n_estimators': [100, 200, 300],
+            'learning_rate': [0.01, 0.1, 0.3],
+            'max_depth': [3, 5, 7]
+        }
+    }
+    
+    # Récupérer la grille ou utiliser une grille par défaut
+    param_grid = param_grids.get(clf_name, {})
+    
+    # Créer le classifieur de base
+    if clf_name == 'CART':
+        base_clf = DecisionTreeClassifier(random_state=1)
+    elif clf_name == 'ID3':
+        base_clf = DecisionTreeClassifier(criterion='entropy', random_state=1)
+    elif clf_name == 'MLP':
+        base_clf = MLPClassifier(max_iter=500, random_state=1)
+    elif clf_name == 'KNN':
+        base_clf = KNeighborsClassifier()
+    elif clf_name == 'RandomForest':
+        base_clf = RandomForestClassifier(random_state=1)
+    elif clf_name == 'Bagging':
+        base_clf = BaggingClassifier(random_state=1)
+    elif clf_name == 'AdaBoost':
+        base_clf = AdaBoostClassifier(random_state=1, algorithm='SAMME')
+    elif clf_name == 'XGBoost':
+        base_clf = GradientBoostingClassifier(random_state=1)
+    else:
+        base_clf = DecisionTreeClassifier(random_state=1)
+    
+    if not param_grid:
+        print(f"Pas de grille de paramètres définie pour {clf_name}, retour du classifieur par défaut.")
+        base_clf.fit(X_train, y_train)
+        return base_clf
+    
+    grid = GridSearchCV(
+        estimator=base_clf,
+        param_grid=param_grid,
+        scoring=scorer,
+        cv=5,
+        n_jobs=-1
+    )
+    
+    grid.fit(X_train, y_train)
+    
+    print(f"\n=== Tuning {clf_name} ===")
+    print(f"Meilleurs hyperparamètres : {grid.best_params_}")
+    print(f"Meilleur score (Acc+Prec)/2 : {grid.best_score_:.4f}")
+    
+    return grid.best_estimator_
+
+def train_and_save_pipeline_generic(X_train, y_train, sorted_idx, 
+                                   n_features_opt, best_clf, 
+                                   use_pca=False,
+                                   pickle_path="pipeline_cv.pkl"):
+    """
+    Crée et sauvegarde un pipeline générique avec le meilleur classifieur.
+    """
+    selected = sorted_idx[:n_features_opt]
+    
+    if use_pca:
+        pipe = Pipeline(steps=[
+            ("scale_pca", ScalePCAConcat(n_components=3)),
+            ("select_vars", ColumnSelector(indices=selected)),
+            ("clf", best_clf),
+        ])
+    else:
+        pipe = Pipeline(steps=[
+            ("scaler", StandardScaler()),
+            ("select_vars", ColumnSelector(indices=selected)),
+            ("clf", best_clf),
+        ])
+    
+    pipe.fit(X_train, y_train)
+    
+    with open(pickle_path, "wb") as f:
+        pickle.dump(pipe, f)
+    
+    print(f"\n Pipeline générique entraîné et sauvegardé : {pickle_path}")
+    return pipe
+
+def pipeline_generation_cv(df, pickle_path="pipeline_cv.pkl"):
+    """
+    Orchestration complète de la Question 10 :
+    1. Comparaison des classifieurs avec validation croisée sur :
+       - Données brutes
+       - Données normalisées
+       - Données normalisées + ACP
+    2. Identification du meilleur algorithme
+    3. Sélection de variables avec le meilleur algorithme
+    4. Tuning des hyperparamètres
+    5. Création et sauvegarde du pipeline final
+    
+    Retourne le pipeline final.
+    """
+    print("\n" + "="*80)
+    print("Q10 : PIPELINE AVEC VALIDATION CROISÉE")
+    print("="*80)
+    
+    # Préparation des données
+    X = df.drop("Status", axis=1).values
+    y = df["Status"].values
+    feature_names = list(df.drop("Status", axis=1).columns)
+    
+    from sklearn.model_selection import train_test_split
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.5, random_state=1, stratify=y
+    )
+    
+    # Q10.2 : Comparaison sur données brutes
+    print("\n### Q10.2 : Données brutes ###")
+    _, _, results_raw = run_classifiers_cv(get_classifiers_q10(), X_train, y_train)
+    
+    # Q10.3 : Comparaison sur données normalisées
+    print("\n### Q10.3 : Données normalisées ###")
+    X_train_scaled, X_test_scaled = prepare_data_with_scaling(X_train, X_test)
+    best_name_norm, best_clf_norm, results_norm = run_classifiers_cv(
+        get_classifiers_q10(), X_train_scaled, y_train
+    )
+    
+    # Q10.4 : Comparaison sur données normalisées + ACP
+    print("\n### Q10.4 : Données normalisées + ACP ###")
+    X_train_pca, X_test_pca = add_pca_components(X_train_scaled, X_test_scaled)
+    best_name_pca, best_clf_pca, results_pca = run_classifiers_cv(get_classifiers_q10(), X_train_pca, y_train)
+    
+    # Choix : comparer les meilleurs scores pour choisir la stratégie
+    best_score_norm = results_norm[best_name_norm]['custom_score'][0]
+    best_score_pca = results_pca[best_name_pca]['custom_score'][0]
+    
+    # Sélection de la stratégie selon le meilleur score
+    if best_score_pca > best_score_norm:
+        print("\n Stratégie retenue : Données normalisées avec ACP")
+        print(f" Meilleur algorithme : {best_name_pca}")
+        print(f" Score (Acc+Prec)/2 : {best_score_pca:.4f}\n")
+        X_train_fs, X_test_fs = X_train_pca, X_test_pca
+        best_name_final = best_name_pca
+        best_clf_final = best_clf_pca
+        # Ajouter les noms des composantes ACP
+        feature_names_extended = feature_names + ['PC1', 'PC2', 'PC3']
+        use_pca = True
+    else:
+        print("\n Stratégie retenue : Données normalisées (sans ACP)")
+        print(f" Meilleur algorithme : {best_name_norm}")
+        print(f" Score (Acc+Prec)/2 : {best_score_norm:.4f}\n")
+        X_train_fs, X_test_fs = X_train_scaled, X_test_scaled
+        best_name_final = best_name_norm
+        best_clf_final = best_clf_norm
+        feature_names_extended = feature_names
+        use_pca = False
+    
+    # Q10.5 : Sélection de variables avec le meilleur algorithme
+    print("\n### Q10.5 : Sélection de variables ###")
+    sorted_idx, _, _ = feature_importance_rf(X_train_fs, y_train, feature_names_extended)
+    
+    # Courbe d'évolution de l'accuracy en fonction du nombre de variables
+    scores = feature_selection_curve(
+        best_clf_final,
+        X_train_fs,
+        X_test_fs,
+        y_train,
+        y_test,
+        sorted_idx
+    )
+    best_n_features = int(np.argmax(scores)) + 1
+    print(f"Nombre optimal de variables : {best_n_features}")
+    print(f"Score avec {best_n_features} variables : {scores[best_n_features-1]:.4f}")
+    
+    # Q10.6 : Tuning des hyperparamètres
+    print("\n### Q10.6 : Tuning des hyperparamètres ###")
+    X_train_opt = X_train_fs[:, sorted_idx[:best_n_features]]
+    best_clf_tuned = tune_best_classifier_cv(best_name_final, X_train_opt, y_train)
+    
+    # Q10.7 : Création du pipeline final
+    print("\n### Q10.7 : Création du pipeline final ###")
+    pipe = train_and_save_pipeline_generic(
+        X_train=X_train,
+        y_train=y_train,
+        sorted_idx=sorted_idx,
+        n_features_opt=best_n_features,
+        best_clf=best_clf_tuned,
+        use_pca=use_pca,
+        pickle_path=pickle_path
+        )
+    
+    return pipe
+
+# ---------------------------------------------------------------------------
 # Q9 : API avec FastAPI
 # ---------------------------------------------------------------------------
 from fastapi import FastAPI
@@ -498,7 +835,7 @@ def root():
 
 @app.post("/predict/")
 def predict(client: Client):
-    # Convertir en array numpy (ordre des colonnes du dataset original)
+    # Convertir en array numpy
     X = np.array([[
         client.Seniority,
         client.Home,
@@ -518,7 +855,7 @@ def predict(client: Client):
     # Prédiction
     prediction = pipe.predict(X)[0]
     
-    # Probabilités (KNN supporte predict_proba)
+    # Probabilités
     probas = pipe.predict_proba(X)[0]
     
     return {
