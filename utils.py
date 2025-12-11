@@ -313,87 +313,86 @@ def tune_mlp_with_gridsearch(X_train, y_train):
 # Q7 : Création d'une pipeline
 # ---------------------------------------------------------------------------
 from sklearn.pipeline import Pipeline
-from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.preprocessing import StandardScaler
+from sklearn.feature_selection import RFE
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.neural_network import MLPClassifier
 import pickle
-class ScalePCAConcat(BaseEstimator, TransformerMixin):
+
+def train_and_save_pipeline_q7(
+    X_train,
+    y_train,
+    n_features_opt,
+    hidden_layer_sizes,
+    pickle_path="pipeline.pkl",
+    pca_statement=False
+):
     """
-    Étape de prétraitement :
-    - StandardScaler sur X
-    - PCA sur X normalisé
-    - retourne [X_scaled | X_pca]
+    Q7 : Pipeline adaptatif avec ou sans PCA.
+
+    Étapes selon pca_statement :
+      - Si pca_statement=False (par défaut) :
+        1) StandardScaler : normalisation des données
+        2) RFE + RandomForest : sélection des n_features_opt meilleures variables
+        3) MLP : classifieur final optimisé
+      
+      - Si pca_statement=True :
+        1) StandardScaler : normalisation des données
+        2) RFE + RandomForest : sélection des n_features_opt meilleures variables
+        3) PCA : réduction à 3 composantes principales
+        4) MLP : classifieur final optimisé
     """
-    def __init__(self, n_components=3):
-        self.n_components = n_components
-        self.scaler = None
-        self.pca = None
 
-    def fit(self, X, y=None):
-        self.scaler = StandardScaler().fit(X)
-        X_scaled = self.scaler.transform(X)
-        self.pca = PCA(n_components=self.n_components).fit(X_scaled)
-        return self
+    if pca_statement:
+        # Pipeline AVEC ACP
+        pipeline = Pipeline([
+            ("scaler", StandardScaler()),
+            ("rfe", RFE(
+                estimator=RandomForestClassifier(
+                    n_estimators=1000,
+                    random_state=1
+                ),
+                n_features_to_select=n_features_opt
+            )),
+            ("pca", PCA(n_components=3)),
+            ("mlp", MLPClassifier(
+                random_state=1,
+                activation="relu",
+                hidden_layer_sizes=hidden_layer_sizes,
+                max_iter=500
+            )),
+        ])
+        print(f"Pipeline créé : StandardScaler → RFE({n_features_opt} vars) → PCA(3) → MLP{hidden_layer_sizes}")
+    else:
+        # Pipeline SANS ACP
+        pipeline = Pipeline([
+            ("scaler", StandardScaler()),
+            ("rfe", RFE(
+                estimator=RandomForestClassifier(
+                    n_estimators=1000,
+                    random_state=1
+                ),
+                n_features_to_select=n_features_opt
+            )),
+            ("mlp", MLPClassifier(
+                random_state=1,
+                activation="relu",
+                hidden_layer_sizes=hidden_layer_sizes,
+                max_iter=500
+            )),
+        ])
+        print(f"Pipeline créé : StandardScaler → RFE({n_features_opt} vars) → MLP{hidden_layer_sizes}")
 
-    def transform(self, X):
-        X_scaled = self.scaler.transform(X)
-        X_pca = self.pca.transform(X_scaled)
-        return np.hstack([X_scaled, X_pca])
+    # Entraînement du pipeline
+    pipeline.fit(X_train, y_train)
 
-
-class ColumnSelector(BaseEstimator, TransformerMixin):
-    """
-    Sélectionne un sous-ensemble de colonnes de X
-    (ici les n_features_opt meilleures variables selon sorted_idx).
-    """
-    def __init__(self, indices):
-        self.indices = np.array(indices)
-
-    def fit(self, X, y=None):
-        return self
-
-    def transform(self, X):
-        return X[:, self.indices]
-
-def train_and_save_pipeline_mlp(X_train,
-                                y_train,
-                                sorted_idx,
-                                n_features_opt=9,
-                                hidden_layer_sizes=(20, 10),
-                                pickle_path="credit_scoring_pipeline.pkl"):
-    """
-    Crée le pipeline MLP, l'entraîne sur X_train / y_train
-    puis le sauvegarde dans un fichier pickle.
-
-    - X_train, y_train : données BRUTES d'entraînement
-    - sorted_idx : indices des variables triées par importance (RandomForest Q5)
-    - n_features_opt : nombre optimal de variables
-    - hidden_layer_sizes : architecture optimisée du MLP (Q6)
-    - pickle_path : chemin du fichier .pkl à créer
-
-    Retourne le pipeline entraîné.
-    """
-    # On garde les n_features_opt premières variables
-    selected = sorted_idx[:n_features_opt]
-
-    clf = MLPClassifier(
-        hidden_layer_sizes=hidden_layer_sizes,
-        max_iter=500,
-        random_state=1,
-    )
-
-    pipe = Pipeline(steps=[
-        ("scaler", StandardScaler()),
-        ("select_vars", ColumnSelector(indices=selected)),
-        ("clf", clf),
-    ])
-
-    pipe.fit(X_train, y_train)
-
+    # Sauvegarde dans un pickle
     with open(pickle_path, "wb") as f:
-        pickle.dump(pipe, f)
+        pickle.dump(pipeline, f)
 
-    print(f"Pipeline MLP entraîné et sauvegardé dans : {pickle_path}")
-    return pipe
+    print(f"Pipeline entraîné et sauvegardé dans : {pickle_path}")
+    return pipeline
+
 # ---------------------------------------------------------------------------
 # Q8 : Orchestration
 # ---------------------------------------------------------------------------
@@ -403,9 +402,10 @@ def pipeline_generation_train_test_split(df, pickle_path="pipeline.pkl"):
     """
     Fonction d'orchestration qui exécute toutes les étapes Q2-Q7 :
     - Test sur données brutes, normalisées, et avec ACP
+    - Comparaison automatique et choix de la meilleure stratégie
     - Sélection des meilleures variables
     - Tuning des hyperparamètres
-    - Création et sauvegarde du pipeline
+    - Création et sauvegarde du pipeline (avec ou sans ACP selon le meilleur score)
     """
 
     # Q1 : Préparation des données
@@ -419,24 +419,61 @@ def pipeline_generation_train_test_split(df, pickle_path="pipeline.pkl"):
 
     # Q2 : Test sur données brutes
     print("=== Q2 : Données brutes ===")
-    run_classifiers_train_test(models, X_train, X_test, y_train, y_test)
+    best_model_raw = run_classifiers_train_test(models, X_train, X_test, y_train, y_test)
+    
+    # Calculer le score pour données brutes
+    best_model_raw.fit(X_train, y_train)
+    y_pred_raw = best_model_raw.predict(X_test)
+    score_raw = score_acc_prec(y_test, y_pred_raw)
 
     # Q3 : Test sur données normalisées
     print("\n=== Q3 : Données normalisées ===")
     X_train_scaled, X_test_scaled = prepare_data_with_scaling(X_train, X_test)
-    run_classifiers_train_test(models, X_train_scaled, X_test_scaled, y_train, y_test)
+    best_model_norm = run_classifiers_train_test(models, X_train_scaled, X_test_scaled, y_train, y_test)
+    
+    # Calculer le score pour données normalisées
+    best_model_norm.fit(X_train_scaled, y_train)
+    y_pred_norm = best_model_norm.predict(X_test_scaled)
+    score_norm = score_acc_prec(y_test, y_pred_norm)
 
     # Q4 : Test sur données normalisées + ACP
     print("\n=== Q4 : Données normalisées + ACP ===")
     X_train_pca, X_test_pca = add_pca_components(X_train_scaled, X_test_scaled)
-    run_classifiers_train_test(models, X_train_pca, X_test_pca, y_train, y_test)
+    best_model_pca = run_classifiers_train_test(models, X_train_pca, X_test_pca, y_train, y_test)
+    
+    # Calculer le score pour données normalisées + ACP
+    best_model_pca.fit(X_train_pca, y_train)
+    y_pred_pca = best_model_pca.predict(X_test_pca)
+    score_pca = score_acc_prec(y_test, y_pred_pca)
 
-    # Choix retenu : données normalisées sans ACP
-    X_train_fs, X_test_fs = X_train_scaled, X_test_scaled
+    # Comparaison et choix de la meilleure stratégie
+    print("\n" + "="*80)
+    print("COMPARAISON DES STRATÉGIES")
+    print("="*80)
+    print(f"Score données brutes          : {score_raw:.4f}")
+    print(f"Score données normalisées     : {score_norm:.4f}")
+    print(f"Score données normalisées+ACP : {score_pca:.4f}")
+    
+    if score_pca > score_norm and score_pca > score_raw:
+        print("\n Stratégie retenue : Données normalisées AVEC ACP")
+        X_train_fs, X_test_fs = X_train_pca, X_test_pca
+        feature_names_extended = feature_names + ['PC1', 'PC2', 'PC3']
+        use_pca = True
+    elif score_norm >= score_raw:
+        print("\n Stratégie retenue : Données normalisées SANS ACP")
+        X_train_fs, X_test_fs = X_train_scaled, X_test_scaled
+        feature_names_extended = feature_names
+        use_pca = False
+    else:
+        print("\n Stratégie retenue : Données brutes (pas de normalisation)")
+        X_train_fs, X_test_fs = X_train, X_test
+        feature_names_extended = feature_names
+        use_pca = False
+    print("="*80)
 
     # Q5 : Sélection de variables
     print("\n=== Q5 : Sélection de variables ===")
-    sorted_idx, _, _ = feature_importance_rf(X_train_fs, y_train, feature_names)
+    sorted_idx, _, _ = feature_importance_rf(X_train_fs, y_train, feature_names_extended)
     scores = feature_selection_curve(best_model, X_train_fs, X_test_fs, y_train, y_test, sorted_idx)
     n_features_opt = int(np.argmax(scores)) + 1
     print(f"Nombre optimal de variables : {n_features_opt}")
@@ -446,15 +483,15 @@ def pipeline_generation_train_test_split(df, pickle_path="pipeline.pkl"):
     X_train_sel = X_train_fs[:, sorted_idx[:n_features_opt]]
     best_mlp = tune_mlp_with_gridsearch(X_train_sel, y_train)
 
-    # Q7 : Pipeline final
+    # Q7 : Pipeline final (avec ou sans ACP selon la stratégie choisie)
     print("\n=== Q7 : Création du pipeline ===")
-    pipe = train_and_save_pipeline_mlp(
+    pipe = train_and_save_pipeline_q7(
         X_train=X_train,
         y_train=y_train,
-        sorted_idx=sorted_idx,
         n_features_opt=n_features_opt,
         hidden_layer_sizes=best_mlp.hidden_layer_sizes,
-        pickle_path=pickle_path
+        pickle_path=pickle_path,
+        pca_statement=use_pca
     )
 
     print("\n=== Pipeline MLP généré et sauvegardé ===")
