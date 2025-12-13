@@ -867,3 +867,330 @@ def pipeline_generation_cv(df, target_column="Status", pickle_path="pipeline_cv.
     )
     
     return pipe
+
+
+# ---------------------------------------------------------------------------
+# Partie II : Fonctions pour le traitement des données hétérogènes
+# ---------------------------------------------------------------------------
+
+def identify_column_types(X, col_num, col_cat):
+    """
+    Analyse et affiche les types de colonnes (numériques vs catégorielles).
+    
+    Paramètres :
+    - X : tableau numpy des données complètes
+    - col_num : liste des indices des colonnes numériques
+    - col_cat : liste des indices des colonnes catégorielles
+    
+    Retourne :
+    - dict avec informations sur les colonnes et valeurs manquantes
+    """
+    print("Shape des données complètes :", X.shape)
+    print("Nombre d'instances :", X.shape[0])
+    print("Nombre de variables :", X.shape[1])
+    
+    print(f"\nVariables numériques (indices) : {col_num}")
+    print(f"Variables catégorielles (indices) : {col_cat}")
+    
+    # Analyser les valeurs manquantes
+    missing_count = np.sum(X == '?')
+    missing_percent = (missing_count / X.size) * 100
+    print(f"\nNombre total de '?' : {missing_count}")
+    print(f"Pourcentage de valeurs manquantes : {missing_percent:.2f}%")
+    
+    return {
+        'shape': X.shape,
+        'col_num': col_num,
+        'col_cat': col_cat,
+        'missing_count': missing_count,
+        'missing_percent': missing_percent
+    }
+
+
+def impute_categorical_variables(X, col_cat, verbose=True):
+    """
+    Impute les valeurs manquantes des variables catégorielles.
+    
+    Stratégie : 
+    1. Encodage des modalités en codes numériques
+    2. Imputation par la valeur la plus fréquente (most_frequent)
+    
+    Paramètres :
+    - X : tableau numpy complet
+    - col_cat : liste des indices des colonnes catégorielles
+    - verbose : afficher les détails (défaut=True)
+    
+    Retourne :
+    - X_cat_imputed : tableau numpy avec variables catégorielles imputées et encodées
+    """
+    from sklearn.impute import SimpleImputer
+    
+    # Extraire les colonnes catégorielles
+    X_cat = np.copy(X[:, col_cat])
+    
+    if verbose:
+        print("Shape des variables catégorielles :", X_cat.shape)
+        print("\nAperçu des données catégorielles (5 premières lignes) :")
+        print(X_cat[:5])
+    
+    # Transformer les valeurs catégorielles en codes numériques
+    X_cat_encoded = np.zeros_like(X_cat, dtype=float)
+    
+    for col_id in range(X_cat.shape[1]):
+        unique_val, val_idx = np.unique(X_cat[:, col_id], return_inverse=True)
+        X_cat_encoded[:, col_id] = val_idx
+        
+        # Afficher les mappings pour les premières colonnes
+        if verbose and col_id < 3:
+            print(f"\nColonne catégorielle {col_cat[col_id]} - Mapping :")
+            for i, val in enumerate(unique_val):
+                count = np.sum(val_idx == i)
+                print(f"  '{val}' -> {i} ({count} occurrences)")
+    
+    # Identifier quelle valeur correspond à '?'
+    if verbose:
+        print("\n--- Imputation des valeurs manquantes ---")
+        print("Recherche de l'encodage de '?' dans chaque colonne...")
+    
+    missing_values_map = {}
+    for col_id in range(X_cat.shape[1]):
+        unique_val = np.unique(X_cat[:, col_id])
+        if '?' in unique_val:
+            missing_idx = np.where(unique_val == '?')[0][0]
+            missing_values_map[col_id] = missing_idx
+            if verbose:
+                print(f"  Colonne {col_cat[col_id]}: '?' encodé comme {missing_idx}")
+    
+    # Imputation colonne par colonne
+    X_cat_imputed = np.copy(X_cat_encoded)
+    
+    for col_id in range(X_cat.shape[1]):
+        if col_id in missing_values_map:
+            missing_val = missing_values_map[col_id]
+            col_data = X_cat_encoded[:, col_id].reshape(-1, 1)
+            
+            # Imputer avec most_frequent
+            imp = SimpleImputer(missing_values=missing_val, strategy='most_frequent')
+            col_imputed = imp.fit_transform(col_data)
+            X_cat_imputed[:, col_id] = col_imputed.ravel()
+    
+    if verbose:
+        print(f"\n✓ Variables catégorielles imputées : shape = {X_cat_imputed.shape}")
+        print(f"  Valeurs manquantes restantes : {np.sum(np.isnan(X_cat_imputed))}")
+    
+    return X_cat_imputed
+
+
+def impute_numerical_variables(X, col_num, verbose=True):
+    """
+    Impute les valeurs manquantes des variables numériques.
+    
+    Stratégie : 
+    1. Remplacement des '?' par np.nan
+    2. Imputation par la moyenne (mean)
+    
+    Paramètres :
+    - X : tableau numpy complet
+    - col_num : liste des indices des colonnes numériques
+    - verbose : afficher les détails (défaut=True)
+    
+    Retourne :
+    - X_num_imputed : tableau numpy avec variables numériques imputées
+    - imputer : objet SimpleImputer fitted (pour transformer de nouvelles données)
+    """
+    from sklearn.impute import SimpleImputer
+    
+    # Extraire les colonnes numériques
+    X_num = np.copy(X[:, col_num])
+    
+    if verbose:
+        print("Shape des variables numériques :", X_num.shape)
+        print("\nAperçu des données numériques (5 premières lignes) :")
+        print(X_num[:5])
+    
+    # Remplacer '?' par NaN
+    X_num = X_num.astype(str)
+    X_num[X_num == '?'] = np.nan
+    X_num = X_num.astype(float)
+    
+    # Compter les valeurs manquantes par colonne
+    if verbose:
+        print("\nValeurs manquantes par colonne numérique :")
+        for i, col_idx in enumerate(col_num):
+            missing = np.sum(np.isnan(X_num[:, i]))
+            total = X_num.shape[0]
+            print(f"  Colonne {col_idx} : {missing} valeurs manquantes ({missing/total*100:.1f}%)")
+    
+    # Imputation avec la stratégie 'mean'
+    imp_num = SimpleImputer(missing_values=np.nan, strategy='mean')
+    X_num_imputed = imp_num.fit_transform(X_num)
+    
+    if verbose:
+        print(f"\n✓ Variables numériques imputées : shape = {X_num_imputed.shape}")
+        print(f"  Valeurs manquantes restantes : {np.sum(np.isnan(X_num_imputed))}")
+        
+        print("\nMoyennes calculées pour l'imputation :")
+        for i, col_idx in enumerate(col_num):
+            mean_val = imp_num.statistics_[i]
+            print(f"  Colonne {col_idx} : {mean_val:.4f}")
+    
+    return X_num_imputed, imp_num
+
+
+def reconstruct_complete_dataset(X_shape, X_num_imputed, X_cat_imputed, col_num, col_cat, verbose=True):
+    """
+    Reconstruit le dataset complet en combinant variables numériques et catégorielles.
+    
+    Paramètres :
+    - X_shape : tuple (n_samples, n_features) du dataset original
+    - X_num_imputed : variables numériques imputées
+    - X_cat_imputed : variables catégorielles imputées
+    - col_num : indices des colonnes numériques
+    - col_cat : indices des colonnes catégorielles
+    - verbose : afficher les détails
+    
+    Retourne :
+    - X_complete : dataset complet avec toutes les variables imputées
+    """
+    X_complete = np.zeros(X_shape, dtype=float)
+    
+    # Remplir les colonnes numériques
+    for i, col_idx in enumerate(col_num):
+        X_complete[:, col_idx] = X_num_imputed[:, i]
+    
+    # Remplir les colonnes catégorielles
+    for i, col_idx in enumerate(col_cat):
+        X_complete[:, col_idx] = X_cat_imputed[:, i]
+    
+    if verbose:
+        print("✓ Dataset complet reconstruit")
+        print(f"  Shape : {X_complete.shape}")
+        print(f"  Valeurs manquantes restantes : {np.sum(np.isnan(X_complete))}")
+        
+        print("\n--- Aperçu du dataset imputé (5 premières lignes) ---")
+        print("Variables numériques (colonnes", col_num, ") :")
+        print(X_complete[:5, col_num])
+        print("\nVariables catégorielles encodées (colonnes", col_cat, ") :")
+        print(X_complete[:5, col_cat])
+    
+    return X_complete
+
+
+def process_heterogeneous_data_with_imputation(X, y, col_num, col_cat, verbose=True):
+    """
+    Pipeline complet de traitement des données hétérogènes avec imputation.
+    
+    Cette fonction orchestre :
+    1. Analyse des types de colonnes
+    2. Imputation des variables catégorielles
+    3. Imputation des variables numériques
+    4. Reconstruction du dataset complet
+    5. Binarisation de la variable cible
+    
+    Paramètres :
+    - X : tableau numpy des données (n_samples, n_features)
+    - y : tableau numpy de la variable cible
+    - col_num : liste des indices des colonnes numériques
+    - col_cat : liste des indices des colonnes catégorielles
+    - verbose : afficher les étapes (défaut=True)
+    
+    Retourne :
+    - X_complete : dataset complet imputé
+    - y_bin : variable cible binarisée (+ -> 1, - -> 0)
+    - info : dict avec métadonnées du traitement
+    """
+    if verbose:
+        print("="*80)
+        print("TRAITEMENT DES DONNÉES HÉTÉROGÈNES AVEC IMPUTATION")
+        print("="*80)
+    
+    # Étape 1 : Analyse
+    if verbose:
+        print("\n--- ÉTAPE 1 : Analyse des colonnes ---")
+    info = identify_column_types(X, col_num, col_cat)
+    
+    # Étape 2 : Imputation catégorielles
+    if verbose:
+        print("\n--- ÉTAPE 2 : Imputation des variables catégorielles ---")
+    X_cat_imputed = impute_categorical_variables(X, col_cat, verbose)
+    
+    # Étape 3 : Imputation numériques
+    if verbose:
+        print("\n--- ÉTAPE 3 : Imputation des variables numériques ---")
+    X_num_imputed, imp_num = impute_numerical_variables(X, col_num, verbose)
+    
+    # Étape 4 : Reconstruction
+    if verbose:
+        print("\n--- ÉTAPE 4 : Reconstruction du dataset complet ---")
+    X_complete = reconstruct_complete_dataset(
+        X.shape, X_num_imputed, X_cat_imputed, col_num, col_cat, verbose
+    )
+    
+    # Étape 5 : Binarisation de la cible
+    y_bin = np.where(y == "+", 1, 0)
+    
+    if verbose:
+        print(f"\n✓ Variable cible binarisée")
+        print(f"  Shape : {y_bin.shape}")
+        print(f"  Distribution : {dict(zip(*np.unique(y_bin, return_counts=True)))}")
+        print("\n" + "="*80)
+    
+    info['imputer_num'] = imp_num
+    info['n_features'] = X_complete.shape[1]
+    
+    return X_complete, y_bin, info
+
+
+def compare_6var_vs_15var(results_6_raw, results_6_norm, results_15_raw, results_15_norm,
+                          best_name_6_raw, best_name_6_norm, best_name_15_raw, best_name_15_norm,
+                          X_train_6, X_test_6, X_train_15, X_test_15):
+    """
+    Compare les résultats obtenus avec 6 variables vs 15 variables.
+    
+    Paramètres :
+    - results_X_Y : dictionnaires de résultats de run_classifiers_cv
+    - best_name_X_Y : noms des meilleurs algorithmes
+    - X_train/test_6 : jeux de données 6 variables
+    - X_train/test_15 : jeux de données 15 variables
+    
+    Affiche :
+    - Synthèse comparative détaillée
+    - Tableau de gains par algorithme
+    """
+    print("\n" + "="*80)
+    print("SYNTHÈSE - COMPARAISON : 6 VARIABLES vs 15 VARIABLES (avec imputation)")
+    print("="*80)
+    
+    print("\n" + "-"*80)
+    print("A. CONFIGURATION : 6 variables numériques (sans valeurs manquantes)")
+    print("-"*80)
+    print(f"  Instances : {X_train_6.shape[0]} train, {X_test_6.shape[0]} test")
+    print(f"  Meilleur algorithme (brutes) : {best_name_6_raw}")
+    print(f"  AUC : {results_6_raw[best_name_6_raw]['auc'][0]:.4f} ± {results_6_raw[best_name_6_raw]['auc'][1]:.4f}")
+    print(f"\n  Meilleur algorithme (normalisées) : {best_name_6_norm}")
+    print(f"  AUC : {results_6_norm[best_name_6_norm]['auc'][0]:.4f} ± {results_6_norm[best_name_6_norm]['auc'][1]:.4f}")
+    
+    print("\n" + "-"*80)
+    print("B. CONFIGURATION : 15 variables (6 num + 9 cat encodées, avec imputation)")
+    print("-"*80)
+    print(f"  Instances : {X_train_15.shape[0]} train, {X_test_15.shape[0]} test")
+    print(f"  Meilleur algorithme (brutes) : {best_name_15_raw}")
+    print(f"  AUC : {results_15_raw[best_name_15_raw]['auc'][0]:.4f} ± {results_15_raw[best_name_15_raw]['auc'][1]:.4f}")
+    print(f"\n  Meilleur algorithme (normalisées) : {best_name_15_norm}")
+    print(f"  AUC : {results_15_norm[best_name_15_norm]['auc'][0]:.4f} ± {results_15_norm[best_name_15_norm]['auc'][1]:.4f}")
+    
+    print("\n" + "="*80)
+    
+    # Comparaison détaillée pour quelques algorithmes clés
+    print("\nComparaison détaillée (AUC) pour algorithmes clés :")
+    print(f"\n{'Algorithme':<20} | {'6 var (norm)':<15} | {'15 var (norm)':<15} | {'Gain':<10}")
+    print("-" * 70)
+    
+    for algo in ['CART', 'KNN', 'MLP', 'AdaBoost', 'RandomForest']:
+        if algo in results_6_norm and algo in results_15_norm:
+            auc_6 = results_6_norm[algo]['auc'][0]
+            auc_15 = results_15_norm[algo]['auc'][0]
+            gain = ((auc_15 - auc_6) / auc_6) * 100 if auc_6 > 0 else 0
+            print(f"{algo:<20} | {auc_6:.4f}          | {auc_15:.4f}          | {gain:+.2f}%")
+    
+    print("\n" + "="*80)
