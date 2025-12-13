@@ -873,7 +873,113 @@ def pipeline_generation_cv(df, target_column="Status", pickle_path="pipeline_cv.
 # Partie II : Fonctions pour le traitement des données hétérogènes
 # ---------------------------------------------------------------------------
 
+def compare_label_vs_onehot(results_label_raw, results_label_norm, 
+                             results_onehot_raw, results_onehot_norm,
+                             best_name_label_raw, best_name_label_norm,
+                             best_name_onehot_raw, best_name_onehot_norm,
+                             X_train_label, X_train_onehot):
+    """
+    Compare les résultats obtenus avec Label Encoding vs One-Hot Encoding.
+    
+    Paramètres :
+    - results_label_raw : dict des résultats avec Label Encoding (brutes)
+    - results_label_norm : dict des résultats avec Label Encoding (normalisées)
+    - results_onehot_raw : dict des résultats avec One-Hot Encoding (brutes)
+    - results_onehot_norm : dict des résultats avec One-Hot Encoding (normalisées)
+    - best_name_label_raw : nom du meilleur algorithme (Label, brutes)
+    - best_name_label_norm : nom du meilleur algorithme (Label, normalisées)
+    - best_name_onehot_raw : nom du meilleur algorithme (One-Hot, brutes)
+    - best_name_onehot_norm : nom du meilleur algorithme (One-Hot, normalisées)
+    - X_train_label : jeu d'entraînement avec Label Encoding
+    - X_train_onehot : jeu d'entraînement avec One-Hot Encoding
+    
+    Affiche :
+    - Synthèse comparative détaillée
+    - Tableau de gains/pertes par algorithme
+    """
+    print("\n" + "="*80)
+    print("SYNTHÈSE - LABEL ENCODING vs ONE-HOT ENCODING")
+    print("="*80)
+    
+    print("\n" + "-"*80)
+    print("A. LABEL ENCODING (15 variables)")
+    print("-"*80)
+    print(f"  Nombre de variables : {X_train_label.shape[1]}")
+    print(f"  Meilleur algorithme (brutes) : {best_name_label_raw}")
+    print(f"  AUC : {results_label_raw[best_name_label_raw]['auc'][0]:.4f} ± {results_label_raw[best_name_label_raw]['auc'][1]:.4f}")
+    print(f"\n  Meilleur algorithme (normalisées) : {best_name_label_norm}")
+    print(f"  AUC : {results_label_norm[best_name_label_norm]['auc'][0]:.4f} ± {results_label_norm[best_name_label_norm]['auc'][1]:.4f}")
+    
+    print("\n" + "-"*80)
+    print(f"B. ONE-HOT ENCODING ({X_train_onehot.shape[1]} variables)")
+    print("-"*80)
+    print(f"  Nombre de variables : {X_train_onehot.shape[1]}")
+    print(f"  Meilleur algorithme (brutes) : {best_name_onehot_raw}")
+    print(f"  AUC : {results_onehot_raw[best_name_onehot_raw]['auc'][0]:.4f} ± {results_onehot_raw[best_name_onehot_raw]['auc'][1]:.4f}")
+    print(f"\n  Meilleur algorithme (normalisées) : {best_name_onehot_norm}")
+    print(f"  AUC : {results_onehot_norm[best_name_onehot_norm]['auc'][0]:.4f} ± {results_onehot_norm[best_name_onehot_norm]['auc'][1]:.4f}")
+    
+    print("\n" + "="*80)
+    
+    # Comparaison détaillée pour algorithmes clés
+    print("\nComparaison détaillée (AUC normalisées) - Label vs One-Hot :")
+    print(f"\n{'Algorithme':<20} | {'Label (15 var)':<15} | {'One-Hot (~50 var)':<18} | {'Gain':<10}")
+    print("-" * 75)
+    
+    for algo in ['CART', 'KNN', 'MLP', 'AdaBoost', 'RandomForest', 'Bagging', 'XGBoost']:
+        if algo in results_label_norm and algo in results_onehot_norm:
+            auc_label = results_label_norm[algo]['auc'][0]
+            auc_onehot = results_onehot_norm[algo]['auc'][0]
+            gain = ((auc_onehot - auc_label) / auc_label) * 100 if auc_label > 0 else 0
+            
+            # Indicateur de gain/perte
+            indicator = "⬆️" if gain > 1 else "⬇️" if gain < -1 else "➡️"
+            
+            print(f"{algo:<20} | {auc_label:.4f}          | {auc_onehot:.4f}            | {indicator} {gain:+.2f}%")
+    
+    print("\n" + "="*80)
+    print("\nConclusion :")
+    print("  ⬆️ = Amélioration significative (> +1%)")
+    print("  ⬇️ = Dégradation significative (< -1%)")
+    print("  ➡️ = Stabilité (variation < ±1%)")
+    print("="*80)
+
+
 def identify_column_types(X, col_num, col_cat):
+    """
+    Analyse et affiche les types de colonnes (numériques vs catégorielles).
+    
+    Paramètres :
+    - X : tableau numpy des données complètes
+    - col_num : liste des indices des colonnes numériques
+    - col_cat : liste des indices des colonnes catégorielles
+    
+    Retourne :
+    - dict avec informations sur les colonnes et valeurs manquantes
+    """
+    print("Shape des données complètes :", X.shape)
+    print("Nombre d'instances :", X.shape[0])
+    print("Nombre de variables :", X.shape[1])
+    
+    print(f"\nVariables numériques (indices) : {col_num}")
+    print(f"Variables catégorielles (indices) : {col_cat}")
+    
+    # Analyser les valeurs manquantes
+    missing_count = np.sum(X == '?')
+    missing_percent = (missing_count / X.size) * 100
+    print(f"\nNombre total de '?' : {missing_count}")
+    print(f"Pourcentage de valeurs manquantes : {missing_percent:.2f}%")
+    
+    return {
+        'shape': X.shape,
+        'col_num': col_num,
+        'col_cat': col_cat,
+        'missing_count': missing_count,
+        'missing_percent': missing_percent
+    }
+
+
+def impute_categorical_variables(X, col_cat, verbose=True):
     """
     Analyse et affiche les types de colonnes (numériques vs catégorielles).
     
@@ -1037,14 +1143,14 @@ def impute_numerical_variables(X, col_num, verbose=True):
     return X_num_imputed, imp_num
 
 
-def reconstruct_complete_dataset(X_shape, X_num_imputed, X_cat_imputed, col_num, col_cat, verbose=True):
+def reconstruct_complete_dataset(X_num_imputed, X_cat_imputed, X_shape, col_num, col_cat, verbose=True):
     """
     Reconstruit le dataset complet en combinant variables numériques et catégorielles.
     
     Paramètres :
-    - X_shape : tuple (n_samples, n_features) du dataset original
-    - X_num_imputed : variables numériques imputées
-    - X_cat_imputed : variables catégorielles imputées
+    - X_num_imputed : variables numériques après imputation
+    - X_cat_imputed : variables catégorielles après imputation
+    - X_shape : shape du dataset original
     - col_num : indices des colonnes numériques
     - col_cat : indices des colonnes catégorielles
     - verbose : afficher les détails
@@ -1123,7 +1229,7 @@ def process_heterogeneous_data_with_imputation(X, y, col_num, col_cat, verbose=T
     if verbose:
         print("\n--- ÉTAPE 4 : Reconstruction du dataset complet ---")
     X_complete = reconstruct_complete_dataset(
-        X.shape, X_num_imputed, X_cat_imputed, col_num, col_cat, verbose
+        X_num_imputed, X_cat_imputed, X.shape, col_num, col_cat, verbose
     )
     
     # Étape 5 : Binarisation de la cible
@@ -1139,6 +1245,240 @@ def process_heterogeneous_data_with_imputation(X, y, col_num, col_cat, verbose=T
     info['n_features'] = X_complete.shape[1]
     
     return X_complete, y_bin, info
+
+
+def encode_categorical_with_onehot(X, col_cat, verbose=True):
+    """
+    Encode les variables catégorielles avec One-Hot Encoding.
+    
+    Transforme chaque variable catégorielle avec m modalités en m variables binaires.
+    
+    Paramètres :
+    - X : tableau numpy complet
+    - col_cat : liste des indices des colonnes catégorielles
+    - verbose : afficher les détails (défaut=True)
+    
+    Retourne :
+    - X_cat_onehot : tableau numpy avec variables catégorielles en One-Hot
+    - encoder : objet OneHotEncoder fitted (pour transformer de nouvelles données)
+    """
+    from sklearn.preprocessing import OneHotEncoder
+    
+    # Extraire les colonnes catégorielles
+    X_cat = X[:, col_cat]
+    
+    if verbose:
+        print("Shape des variables catégorielles brutes :", X_cat.shape)
+        print("\nAperçu des données catégorielles (5 premières lignes) :")
+        print(X_cat[:5])
+    
+    # Remplacer les '?' par une valeur spéciale 'missing'
+    X_cat = X_cat.astype(str)
+    X_cat[X_cat == '?'] = 'missing'
+    
+    # One-Hot Encoding
+    encoder = OneHotEncoder(sparse_output=False, handle_unknown='ignore')
+    X_cat_onehot = encoder.fit_transform(X_cat)
+    
+    if verbose:
+        print(f"\n✓ One-Hot Encoding appliqué")
+        print(f"  Shape avant : {X_cat.shape}")
+        print(f"  Shape après : {X_cat_onehot.shape}")
+        print(f"  Nombre de modalités encodées : {X_cat_onehot.shape[1]}")
+        
+        # Afficher le nombre de modalités par variable
+        print("\nNombre de modalités par variable catégorielle :")
+        feature_names = encoder.get_feature_names_out([f"Cat{i}" for i in range(len(col_cat))])
+        categories_per_var = [len(cat) for cat in encoder.categories_]
+        for i, (col_idx, n_cat) in enumerate(zip(col_cat, categories_per_var)):
+            print(f"  Variable {col_idx} : {n_cat} modalités")
+    
+    return X_cat_onehot, encoder
+
+
+def process_heterogeneous_data_with_onehot(X, y, col_num, col_cat, verbose=True):
+    """
+    Pipeline complet avec One-Hot Encoding pour les variables catégorielles.
+    
+    Cette fonction orchestre :
+    1. Analyse des types de colonnes
+    2. One-Hot Encoding des variables catégorielles
+    3. Imputation des variables numériques
+    4. Concaténation des variables numériques et catégorielles encodées
+    5. Binarisation de la variable cible
+    
+    Paramètres :
+    - X : tableau numpy des données (n_samples, n_features)
+    - y : tableau numpy de la variable cible
+    - col_num : liste des indices des colonnes numériques
+    - col_cat : liste des indices des colonnes catégorielles
+    - verbose : afficher les étapes (défaut=True)
+    
+    Retourne :
+    - X_complete : dataset avec variables numériques + catégorielles en One-Hot
+    - y_bin : variable cible binarisée (+ -> 1, - -> 0)
+    - info : dict avec métadonnées du traitement
+    """
+    if verbose:
+        print("="*80)
+        print("TRAITEMENT AVEC ONE-HOT ENCODING")
+        print("="*80)
+    
+    # Étape 1 : Analyse
+    if verbose:
+        print("\n--- ÉTAPE 1 : Analyse des colonnes ---")
+    info = identify_column_types(X, col_num, col_cat)
+    
+    # Étape 2 : One-Hot Encoding des catégorielles
+    if verbose:
+        print("\n--- ÉTAPE 2 : One-Hot Encoding des variables catégorielles ---")
+    X_cat_onehot, encoder_cat = encode_categorical_with_onehot(X, col_cat, verbose)
+    
+    # Étape 3 : Imputation des numériques
+    if verbose:
+        print("\n--- ÉTAPE 3 : Imputation des variables numériques ---")
+    X_num_imputed, imp_num = impute_numerical_variables(X, col_num, verbose)
+    
+    # Étape 4 : Concaténation
+    if verbose:
+        print("\n--- ÉTAPE 4 : Concaténation des variables ---")
+    X_complete = np.hstack([X_num_imputed, X_cat_onehot])
+    
+    if verbose:
+        print(f"✓ Dataset complet créé")
+        print(f"  Variables numériques : {X_num_imputed.shape[1]}")
+        print(f"  Variables catégorielles (One-Hot) : {X_cat_onehot.shape[1]}")
+        print(f"  Total : {X_complete.shape[1]} variables")
+        print(f"  Shape finale : {X_complete.shape}")
+    
+    # Étape 5 : Binarisation de la cible
+    y_bin = np.where(y == "+", 1, 0)
+    
+    if verbose:
+        print(f"\n✓ Variable cible binarisée")
+        print(f"  Shape : {y_bin.shape}")
+        print(f"  Distribution : {dict(zip(*np.unique(y_bin, return_counts=True)))}")
+        print("\n" + "="*80)
+    
+    info['encoder_cat'] = encoder_cat
+    info['imputer_num'] = imp_num
+    info['n_features_num'] = X_num_imputed.shape[1]
+    info['n_features_cat_onehot'] = X_cat_onehot.shape[1]
+    info['n_features_total'] = X_complete.shape[1]
+    
+    return X_complete, y_bin, info
+
+
+def build_optimal_dataset(X, y, col_num, col_cat, normalize=True, verbose=True):
+    """
+    Construit le jeu de données optimal en combinant :
+    1. One-Hot Encoding pour les variables catégorielles
+    2. Normalisation (StandardScaler) pour les variables numériques
+    3. Concaténation des deux
+    
+    Cette fonction prépare les données pour obtenir les meilleures performances.
+    
+    Paramètres :
+    - X : tableau numpy des données (n_samples, n_features)
+    - y : tableau numpy de la variable cible
+    - col_num : liste des indices des colonnes numériques
+    - col_cat : liste des indices des colonnes catégorielles
+    - normalize : appliquer StandardScaler sur les numériques (défaut=True)
+    - verbose : afficher les étapes (défaut=True)
+    
+    Retourne :
+    - X_optimal : dataset optimal (num normalisées + cat One-Hot)
+    - y_bin : variable cible binarisée (+ -> 1, - -> 0)
+    - transformers : dict contenant les transformers (scaler, encoder, imputer)
+    """
+    from sklearn.preprocessing import StandardScaler
+    
+    if verbose:
+        print("="*80)
+        print("CONSTRUCTION DU JEU DE DONNÉES OPTIMAL")
+        print("="*80)
+        print("\nStratégie :")
+        print("  1. One-Hot Encoding → Variables catégorielles")
+        print("  2. Imputation + Normalisation → Variables numériques")
+        print("  3. Concaténation → Jeu de données final")
+        print("="*80)
+    
+    # Étape 1 : One-Hot Encoding des catégorielles
+    if verbose:
+        print("\n--- ÉTAPE 1 : One-Hot Encoding des variables catégorielles ---")
+    X_cat = X[:, col_cat]
+    X_cat = X_cat.astype(str)
+    X_cat[X_cat == '?'] = 'missing'
+    
+    from sklearn.preprocessing import OneHotEncoder
+    encoder = OneHotEncoder(sparse_output=False, handle_unknown='ignore')
+    X_cat_onehot = encoder.fit_transform(X_cat)
+    
+    if verbose:
+        print(f"✓ One-Hot Encoding appliqué")
+        print(f"  Variables catégorielles : {len(col_cat)}")
+        print(f"  Colonnes après encoding : {X_cat_onehot.shape[1]}")
+    
+    # Étape 2 : Imputation des numériques
+    if verbose:
+        print("\n--- ÉTAPE 2 : Imputation des variables numériques ---")
+    X_num = X[:, col_num].astype(str)
+    X_num[X_num == '?'] = 'nan'
+    X_num = X_num.astype(float)
+    
+    from sklearn.impute import SimpleImputer
+    imputer = SimpleImputer(strategy='mean')
+    X_num_imputed = imputer.fit_transform(X_num)
+    
+    if verbose:
+        print(f"✓ Imputation par la moyenne appliquée")
+        print(f"  Variables numériques : {len(col_num)}")
+    
+    # Étape 3 : Normalisation (optionnelle)
+    scaler = None
+    if normalize:
+        if verbose:
+            print("\n--- ÉTAPE 3 : Normalisation des variables numériques ---")
+        scaler = StandardScaler()
+        X_num_scaled = scaler.fit_transform(X_num_imputed)
+        if verbose:
+            print(f"✓ StandardScaler appliqué (μ=0, σ=1)")
+            print(f"  Moyennes : {X_num_scaled.mean(axis=0)[:3]}... (≈ 0)")
+            print(f"  Écarts-types : {X_num_scaled.std(axis=0)[:3]}... (≈ 1)")
+    else:
+        X_num_scaled = X_num_imputed
+        if verbose:
+            print("\n--- ÉTAPE 3 : Normalisation désactivée ---")
+    
+    # Étape 4 : Concaténation
+    if verbose:
+        print("\n--- ÉTAPE 4 : Concaténation finale ---")
+    X_optimal = np.hstack([X_num_scaled, X_cat_onehot])
+    
+    if verbose:
+        print(f"✓ Dataset optimal créé")
+        print(f"  Variables numériques (normalisées) : {X_num_scaled.shape[1]}")
+        print(f"  Variables catégorielles (One-Hot) : {X_cat_onehot.shape[1]}")
+        print(f"  Total : {X_optimal.shape[1]} variables")
+        print(f"  Shape finale : {X_optimal.shape}")
+    
+    # Étape 5 : Binarisation de la cible
+    y_bin = np.where(y == "+", 1, 0)
+    
+    if verbose:
+        print(f"\n✓ Variable cible binarisée : {dict(zip(*np.unique(y_bin, return_counts=True)))}")
+        print("="*80)
+    
+    # Retourner les transformers pour appliquer sur test set
+    transformers = {
+        'encoder': encoder,
+        'imputer': imputer,
+        'scaler': scaler,
+        'col_num': col_num,
+        'col_cat': col_cat
+    }
+    
+    return X_optimal, y_bin, transformers
 
 
 def compare_6var_vs_15var(results_6_raw, results_6_norm, results_15_raw, results_15_norm,
