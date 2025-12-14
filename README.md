@@ -55,7 +55,7 @@
 
 - **Q10** : Validation croisée approfondie avec fonction tune générique :
   - Création d'une **fonction tune générique** capable d'optimiser n'importe quel modèle (pas seulement MLP).
-  - ⚠️ **Attention** : Cette fonction prend entre **10 et 25 minutes** à s'exécuter (selon la machine).
+  - **Attention** : Cette fonction prend entre **10 et 25 minutes** à s'exécuter (selon la machine).
   - Comparaison de **9 modèles** différents avec **validation croisée 10-fold** sur 3 configurations :
     - Données brutes
     - Données normalisées
