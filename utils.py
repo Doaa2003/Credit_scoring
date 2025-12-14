@@ -57,8 +57,8 @@ def evaluate_classifier(name, clf, X_train, X_test, y_train, y_test, positive=1)
     prec = precision_score(y_test, y_pred, pos_label=positive, zero_division=0)
     rec = recall_score(y_test, y_pred, pos_label=positive, zero_division=0)
 
-    # Critère métier choisi : ici, rappel 
-    meilleur_critere = prec   # mettre prec / rec
+    # Critère métier choisi : ici, prédiction
+    meilleur_critere = prec   # prec 
     score_final = (acc + meilleur_critere) / 2
 
     print(f"\n=== {name} ===")
@@ -769,20 +769,20 @@ def pipeline_generation_cv(df, target_column="Status", pickle_path="pipeline_cv.
     )
     
     # Q10.2 : Comparaison sur données brutes
-    print("\n### Q10.2 : Données brutes ###")
+    print("\nQ10.2 : Données brutes ")
     _, _, results_raw = run_classifiers_cv(
         get_classifiers_q10(), X_train, y_train, selection_criterion=selection_criterion
     )
     
     # Q10.3 : Comparaison sur données normalisées
-    print("\n### Q10.3 : Données normalisées ###")
+    print("\n Q10.3 : Données normalisées ")
     X_train_scaled, X_test_scaled = prepare_data_with_scaling(X_train, X_test)
     best_name_norm, best_clf_norm, results_norm = run_classifiers_cv(
         get_classifiers_q10(), X_train_scaled, y_train, selection_criterion=selection_criterion
     )
     
     # Q10.4 : Comparaison sur données normalisées + ACP
-    print("\n### Q10.4 : Données normalisées + ACP ###")
+    print("\nQ10.4 : Données normalisées + ACP")
     X_train_pca, X_test_pca = add_pca_components(X_train_scaled, X_test_scaled)
     best_name_pca, best_clf_pca, results_pca = run_classifiers_cv(
         get_classifiers_q10(), X_train_pca, y_train, selection_criterion=selection_criterion
@@ -811,7 +811,7 @@ def pipeline_generation_cv(df, target_column="Status", pickle_path="pipeline_cv.
         use_pca = False
     
     # Q10.5 : Sélection de variables avec le meilleur algorithme
-    print("\n### Q10.5 : Sélection de variables ###")
+    print("\n Q10.5 : Sélection de variables")
     print("Note : Le pipeline utilise RFE qui sélectionne parmi les 13 variables originales,")
     print("       pas parmi les composantes PCA. On fait donc la sélection sur données normalisées.")
     
@@ -833,14 +833,14 @@ def pipeline_generation_cv(df, target_column="Status", pickle_path="pipeline_cv.
     print(f"Score avec {best_n_features} variables : {scores[best_n_features-1]:.4f}")
     
     # Q10.6 : Tuning des hyperparamètres
-    print("\n### Q10.6 : Tuning {best_name_final} ###")
+    print("\n Q10.6 : Tuning {best_name_final} ")
     X_train_opt = X_train_cv_eval[:, sorted_idx[:best_n_features]]
     best_clf_tuned = tune_best_classifier_cv(
         best_name_final, X_train_opt, y_train
     )
     
     # Q10.7 : Création du pipeline final
-    print("\n### Q10.7 : Création du pipeline final ###")
+    print("\n Q10.7 : Création du pipeline final")
     pipe = train_and_save_pipeline_generic(
         X_train=X_train,
         y_train=y_train,
